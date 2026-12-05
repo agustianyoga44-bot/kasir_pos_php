@@ -15,6 +15,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($aksi === 'tambah') {
         $produk_id = (int) ($_POST['produk_id'] ?? 0);
+        $qty_input = max(1, (int) ($_POST['qty'] ?? 1));
+
         $stmt = $conn->prepare('SELECT id, kode_produk, nama_produk, harga, stok, gambar_url FROM produk WHERE id = ? LIMIT 1');
         $stmt->bind_param('i', $produk_id);
         $stmt->execute();
@@ -25,7 +27,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['flash_error'] = 'Produk tidak tersedia atau stok habis.';
         } else {
             $qty_sekarang = $_SESSION['keranjang'][$produk_id]['qty'] ?? 0;
-            if ($qty_sekarang + 1 > (int) $item['stok']) {
+            $qty_total_baru = $qty_sekarang + $qty_input;
+
+            if ($qty_total_baru > (int) $item['stok']) {
                 $_SESSION['flash_error'] = 'Jumlah melebihi sisa stok (' . (int) $item['stok'] . ').';
             } else {
                 $_SESSION['keranjang'][$produk_id] = [
@@ -34,8 +38,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'nama'   => $item['nama_produk'],
                     'harga'  => (int) $item['harga'],
                     'gambar' => $item['gambar_url'] ?? '',
-                    'qty'    => $qty_sekarang + 1,
+                    'qty'    => $qty_total_baru,
                 ];
+                $_SESSION['flash_success'] = $qty_input . 'x ' . $item['nama_produk'] . ' ditambahkan ke pesanan.';
             }
         }
         header('Location: index.php');
@@ -414,13 +419,15 @@ $fallback_svg = "data:image/svg+xml;utf8," . rawurlencode(
                                     </div>
                                     <div class="d-flex justify-content-between align-items-center pt-2 border-top">
                                         <span class="fw-bold text-primary"><?= rupiah((int) $p['harga']) ?></span>
-                                        <form method="post" class="m-0">
-                                            <input type="hidden" name="aksi" value="tambah">
-                                            <input type="hidden" name="produk_id" value="<?= (int) $p['id'] ?>">
-                                            <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3" <?= $habis ? 'disabled' : '' ?>>
-                                                <i class="bi bi-plus-lg"></i> Tambah
-                                            </button>
-                                        </form>
+                                        <button type="button"
+                                                class="btn btn-sm btn-primary rounded-pill px-3 btn-pilih-qty"
+                                                data-id="<?= (int) $p['id'] ?>"
+                                                data-nama="<?= e($p['nama_produk']) ?>"
+                                                data-harga="<?= (int) $p['harga'] ?>"
+                                                data-stok="<?= $stok_num ?>"
+                                                <?= $habis ? 'disabled' : '' ?>>
+                                            <i class="bi bi-plus-lg"></i> Tambah
+                                        </button>
                                     </div>
                                 </div>
                             </div>
@@ -528,6 +535,55 @@ $fallback_svg = "data:image/svg+xml;utf8," . rawurlencode(
     </div>
 </div>
 
+<!-- Modal Input Jumlah Pesanan -->
+<div class="modal fade" id="modalQtyProduk" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content border-0 rounded-4 shadow">
+            <form method="post" id="formModalQty">
+                <input type="hidden" name="aksi" value="tambah">
+                <input type="hidden" name="produk_id" id="modalProdukId">
+
+                <div class="modal-header border-0 pb-1">
+                    <div>
+                        <h6 class="modal-title fw-bold mb-0" id="modalNamaProduk">Nama Produk</h6>
+                        <small class="text-primary fw-semibold" id="modalHargaProduk">Rp 0</small>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+                </div>
+
+                <div class="modal-body pt-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <label for="modalInputQty" class="form-label small fw-semibold mb-0">Jumlah Pesanan</label>
+                        <span class="badge bg-light text-dark border" id="modalInfoStok">Stok: 0</span>
+                    </div>
+
+                    <input type="number"
+                           name="qty"
+                           id="modalInputQty"
+                           class="form-control form-control-lg text-center fw-bold mb-2"
+                           value="1"
+                           min="1"
+                           required>
+
+                    <div class="d-flex gap-1 justify-content-center">
+                        <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 btn-set-qty" data-qty="1">1</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 btn-set-qty" data-qty="2">2</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 btn-set-qty" data-qty="3">3</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 btn-set-qty" data-qty="5">5</button>
+                    </div>
+                </div>
+
+                <div class="modal-footer border-0 pt-0">
+                    <button type="submit" class="btn btn-primary w-100 fw-bold rounded-pill py-2">
+                        <i class="bi bi-cart-plus me-1"></i> Masukkan Pesanan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 const totalBelanja = Number(document.getElementById('labelTotal').dataset.total || 0);
 const inputBayar = document.getElementById('uangBayar');
@@ -564,6 +620,58 @@ if (btnUangPas && inputBayar) {
         hitungKembalian();
     });
 }
+
+// Modal jumlah pesanan
+const modalEl = document.getElementById('modalQtyProduk');
+const bsModal = new bootstrap.Modal(modalEl);
+const modalProdukId = document.getElementById('modalProdukId');
+const modalNamaProduk = document.getElementById('modalNamaProduk');
+const modalHargaProduk = document.getElementById('modalHargaProduk');
+const modalInfoStok = document.getElementById('modalInfoStok');
+const modalInputQty = document.getElementById('modalInputQty');
+
+document.querySelectorAll('.btn-pilih-qty').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const stok = Number(btn.dataset.stok || 1);
+        modalProdukId.value = btn.dataset.id;
+        modalNamaProduk.textContent = btn.dataset.nama;
+        modalHargaProduk.textContent = formatRupiah(btn.dataset.harga);
+        modalInfoStok.textContent = 'Stok: ' + stok;
+        modalInputQty.max = stok;
+        modalInputQty.value = 1;
+        bsModal.show();
+    });
+});
+
+modalEl.addEventListener('shown.bs.modal', () => {
+    modalInputQty.focus();
+    modalInputQty.select();
+});
+
+document.querySelectorAll('.btn-set-qty').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const maxStok = Number(modalInputQty.max || 999);
+        const targetQty = Math.min(Number(btn.dataset.qty || 1), maxStok);
+        modalInputQty.value = targetQty;
+    });
+});
+
+// Jaga posisi scroll di HP saat form POST di-submit
+document.querySelectorAll('form[method="post"]').forEach(form => {
+    form.addEventListener('submit', () => {
+        sessionStorage.setItem('kasir_scroll_y', String(window.scrollY));
+    });
+});
+
+window.addEventListener('load', () => {
+    const savedY = sessionStorage.getItem('kasir_scroll_y');
+    if (savedY !== null) {
+        sessionStorage.removeItem('kasir_scroll_y');
+        requestAnimationFrame(() => {
+            window.scrollTo({ top: Number(savedY), behavior: 'instant' });
+        });
+    }
+});
 </script>
 </body>
 </html>
